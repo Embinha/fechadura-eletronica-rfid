@@ -11,6 +11,17 @@ Fechadura eletrônica controlada por cartão RFID e administrada pela rede.
 
 Projeto do TDE da disciplina **Conectividade em Sistemas Ciberfísicos**: PUCPR, Engenharia de Software, Turma 2ºA, Prof. Fábio Bettio.
 
+## Versão 2: correções pedidas na apresentação
+
+| Pedido do professor | O que foi feito |
+|---|---|
+| Fixar o leitor RFID na maquete | Parede nova com um bolso atrás para o RC522; na frente aparece só a marca de onde aproximar o cartão |
+| Log de acessos na memória flash | O log passou da RAM para a flash (`Preferences`): os 30 eventos mais recentes sobrevivem a desligar e reiniciar |
+| Interface web mais visual e funcional | Painel novo que se atualiza sozinho (rota `/status` em JSON), com status em destaque, contadores, log colorido com filtros e confirmações na tela |
+| Estabilidade durante a demonstração | Liga e lê cartões sem Wi-Fi, reconecta sozinho, reinicia o leitor RC522 depois de cada abertura e dá um pulso curto na fechadura com intervalo de descanso |
+
+A maquete também foi corrigida: a porta ganhou um rebaixo no formato real da plaquinha do pino (que tem o meio afundado 3 mm) e a fechadura passou a ficar embutida 5,5 mm na parede, para o pino entrar o suficiente e travar.
+
 ## Integrantes
 
 | Nome | RA |
@@ -26,7 +37,7 @@ Projeto do TDE da disciplina **Conectividade em Sistemas Ciberfísicos**: PUCPR,
 ![Arquitetura](docs/arquitetura.png)
 
 **Cartão autorizado:**
-- a fechadura destrava por 3 segundos;
+- a fechadura destrava por 2 segundos e trava sozinha;
 - o log registra `LIBERADO`.
 
 **Cartão desconhecido:**
@@ -37,9 +48,9 @@ Projeto do TDE da disciplina **Conectividade em Sistemas Ciberfísicos**: PUCPR,
 - abrir a porta;
 - cadastrar o último cartão lido;
 - apagar cartões;
-- ver o log, que se atualiza sozinho a cada 2 s (*polling*).
+- ver o log e o status, que se atualizam sozinhos a cada 1,5 s (*polling* da rota `/status`).
 
-A lista de cartões fica na memória flash (`Preferences`) e não se perde ao desligar. Se o Wi-Fi cair com o sistema funcionando, o cartão continua abrindo a porta.
+A lista de cartões e o log de acessos ficam na memória flash (`Preferences`) e não se perdem ao desligar. O ESP32 liga e lê cartões mesmo sem Wi-Fi, e reconecta sozinho quando a rede volta.
 
 O fluxo completo, do cartão até a porta, está em [docs/fluxo.png](docs/fluxo.png).
 
@@ -55,7 +66,7 @@ O fluxo completo, do cartão até a porta, está em [docs/fluxo.png](docs/fluxo.
 | Fonte 12 V 2 A + adaptador P4 com bornes | Alimenta só a fechadura |
 | Diodo 1N4007 | Proteção contra o pico de tensão da bobina |
 | Jumpers e protoboard | Ligações |
-| Maquete impressa em 3D | Parede, porta, base e suporte da fechadura ([docs/maquete_3d](docs/maquete_3d)) |
+| Maquete impressa em 3D | Base, parede (com bolso do RC522 e encaixe da fechadura), porta e luva da fechadura ([docs/maquete_3d](docs/maquete_3d)) |
 
 ### Diagrama de conexões (pinagem)
 
@@ -89,11 +100,13 @@ O servidor roda na porta 80 e todas as rotas exigem login (**HTTP Basic Auth**).
 | Método | Rota | Parâmetros | O que faz | Respostas |
 |---|---|---|---|---|
 | GET | `/` | — | Página de administração | 200, 401 |
-| POST | `/abrir` | — | Destrava a porta por 3 s | 303, 401 |
+| GET | `/status` | — | Estado da porta, cartões, log e rede em JSON (usado pela página) | 200, 401 |
+| POST | `/abrir` | — | Destrava a porta por 2 s | 303, 429 (fechadura em descanso), 401 |
 | POST | `/cadastrar` | `uid`, `nome` | Cadastra um cartão | 303, 400 (campos vazios), 409 (já existe), 507 (lista cheia), 401 |
 | POST | `/apagar` | `uid` | Remove um cartão | 303, 404 (não existe), 401 |
 | GET | `/log` | — | Linhas do log de acessos (HTML) | 200, 401 |
 | GET | `/ultimo` | — | UID do último cartão lido | 200, 401 |
+| POST | `/limpar-log` | — | Apaga o log da flash | 303, 401 |
 
 As ações que mudam o estado só aceitam POST. Por isso, um GET em `/abrir` retorna 404 e não abre a porta.
 
@@ -106,13 +119,13 @@ curl -u admin:1234 -X POST http://192.168.0.13/abrir
 
 1. Instale a **Arduino IDE** e o pacote de placas **esp32** (Espressif) no Gerenciador de Placas.
 2. Instale a biblioteca **MFRC522** no Gerenciador de Bibliotecas.
-3. Abra `src/esp32/fechadura_web/fechadura_web.ino` e troque `NOME_DA_REDE` e `SENHA_DA_REDE` pelos dados do seu Wi-Fi. A rede precisa ser **2,4 GHz**.
+3. Abra `src/esp32/fechadura_web/fechadura_web.ino` (o `pagina.h`, com a interface, precisa estar na mesma pasta) e troque `NOME_DA_REDE` e `SENHA_DA_REDE` pelos dados do seu Wi-Fi. A rede precisa ser **2,4 GHz**.
 4. Selecione a placa **ESP32 Dev Module** e a porta COM, e carregue o código.
-5. Abra o Monitor Serial a 115200 baud e aperte **EN**. O Monitor mostra o endereço, por exemplo `http://192.168.0.13`.
+5. Abra o Monitor Serial a 115200 baud e aperte **EN**. O Monitor mostra o endereço, por exemplo `http://192.168.0.13`. Também dá para usar `http://fechadura.local`.
 6. Num aparelho na mesma rede, abra o endereço no navegador. O login padrão é **admin / 1234**, definido em `WEB_USUARIO` e `WEB_SENHA`.
 7. Ligue a fonte de 12 V. Ela pode ficar conectada, porque o relé só energiza a fechadura durante a abertura.
 
-**Cliente:** a interface web é gerada e servida pelo próprio ESP32 na rota `/`. Em `src/client/` estão uma cópia legível dessa página (`index.html` e `app.js`) e o cliente de testes em linha de comando, `testar_rotas.bat`.
+**Cliente:** a interface web fica em `src/esp32/fechadura_web/pagina.h` e é servida pelo próprio ESP32 na rota `/`; os dados chegam pela rota `/status`. Em `src/client/` estão uma cópia legível dessa página (`index.html` e `app.js`) e o cliente de testes em linha de comando, `testar_rotas.bat`.
 
 ## Testes
 
@@ -122,6 +135,8 @@ O script `src/client/testar_rotas.bat` (Windows, cURL) testa todas as rotas, inc
 - **Carga:** 20 requisições seguidas, todas com 200, com tempo médio de **44 ms**.
 - **Sem Wi-Fi:** com o roteador desligado, o cartão cadastrado continuou abrindo e o chaveiro continuou negado. Os eventos apareceram no log quando a rede voltou.
 - **Flash:** a lista de cartões se manteve após reiniciar o ESP32.
+- **Versão 2, log na flash:** depois de desligar o sistema de um dia para o outro, o log continuou mostrando os eventos do dia anterior, abaixo do registro "Sistema iniciado".
+- **Versão 2, leitor:** o mesmo cartão passou a ser liberado várias vezes seguidas (antes o RC522 parava depois da primeira abertura).
 
 ## Screenshots
 
@@ -147,7 +162,7 @@ docs/
   maquete_3d/            arquivos STL da maquete impressa em 3D
 src/
   esp32/
-    fechadura_web/       código final do ESP32 (servidor web + RFID + relé)
+    fechadura_web/       código final do ESP32 (fechadura_web.ino + pagina.h com a interface)
     testes/              códigos usados para testar cada peça
   client/
     index.html, app.js   interface web (cópia da página servida pelo ESP32)
@@ -161,8 +176,8 @@ README.md
 
 - O sistema autentica o **cartão**, não a pessoa: o UID de um cartão MIFARE Classic pode ser clonado. Uma versão futura usaria MIFARE DESFire ou cartão + PIN.
 - A página tem login, mas sem HTTPS a senha trafega sem criptografia na rede, e ela é fixa no código.
-- O log fica na RAM e se perde quando o ESP32 reinicia.
-- O ESP32 precisa da rede disponível ao ligar, porque espera o Wi-Fi antes de iniciar o leitor.
+- O log guarda só os 30 eventos mais recentes, e a hora depende da internet (NTP); sem ela, os eventos mostram o tempo desde que o ESP32 ligou.
+- O circuito funciona sem o diodo 1N4007, mas sem ele o pico de tensão da bobina pode afetar o leitor; o firmware compensa reiniciando o RC522 depois de cada abertura.
 
 ## Contribuições
 
